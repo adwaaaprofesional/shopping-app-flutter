@@ -1,0 +1,75 @@
+name: Flutter CI/CD Simple
+
+on:
+  push:
+    branches: [main, staging]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # Job untuk analisis dan test
+  quality-check:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Setup Flutter
+      uses: subosito/flutter-action@v2
+      with:
+        flutter-version: '3.22.0'
+    
+    - name: Get dependencies
+      run: flutter pub get
+    
+    - name: Analyze code
+      run: flutter analyze
+    
+    - name: Run tests (if any)
+      run: |
+        # Cek apakah ada file test
+        find . -name "*_test.dart" | head -1
+        if [ $? -eq 0 ]; then
+          flutter test
+        else
+          echo "No tests found, skipping..."
+        fi
+    
+    - name: Build Web
+      run: flutter build web --release
+      env:
+        SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+        SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+    
+    - name: Upload build artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: web-build
+        path: build/web/
+        
+  # Job untuk deploy (hanya di push ke main/staging)
+  deploy:
+    runs-on: ubuntu-latest
+    needs: quality-check
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging')
+    
+    steps:
+    - name: Download artifacts
+      uses: actions/download-artifact@v4
+      with:
+        name: web-build
+        path: build/web
+    
+    - name: Deploy to Netlify
+      uses: nwtgck/actions-netlify@v2.0
+      with:
+        publish-dir: './build/web'
+        production-branch: main
+        deploy-message: "Deploy from GitHub Actions"
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        enable-commit-comment: true
+      env:
+        NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+        NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+      timeout-minutes: 10
